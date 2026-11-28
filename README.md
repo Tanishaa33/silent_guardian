@@ -74,45 +74,127 @@ Dotted lines are optional. The core project is: microphone → Pi → classifier
 | [`05_ESP32_AND_ALERTS.md`](05_ESP32_AND_ALERTS.md) | You want the ESP32 alert beacon. |
 | [`06_MISSING_COMPONENTS.md`](06_MISSING_COMPONENTS.md) | You are deciding what to buy or borrow. |
 
-## 6. Suggested repository layout
+## 6. Repository layout
 
 ```text
-silent-guardian/
+silent_guardian/
 ├── README.md
-├── docs/                      # these files
-├── data/
+├── pyproject.toml
+├── requirements.lock.txt
+├── docs/                      # planning & hardware/software roadmaps
+├── dataset/
+│   └── combined_shuffled (1).csv
+├── data/                      # git-ignored; sync via Google Drive across devices
 │   ├── raw/{bird,chainsaw,gunshot,background}/
 │   ├── combined_shuffled-1.csv
+│   ├── esc50.csv
 │   ├── manifest_raw.csv
+│   ├── manifest_downloaded.csv
 │   ├── manifest_clean.csv     # has: path,label4,group,split,license,source
+│   ├── cleaning_report.csv
 │   └── features.npz
 ├── ml/
 │   ├── build_manifest.py
+│   ├── download_data.py
 │   ├── clean_audio.py
-│   ├── sg_features.py         # SHARED with the Pi. Never edit only one copy.
+│   ├── sg_features.py         # SHARED with pi/. Never edit only one copy.
 │   ├── preprocess.py
-│   ├── train.py
-│   └── evaluate.py
+│   └── train.py
 ├── artifacts/
+│   ├── norm.npy
 │   ├── sg.tflite
-│   └── norm.npy
+│   ├── sg_quant.tflite
+│   └── sg_keras.keras
 ├── pi/
-│   ├── run_sg.py
-│   ├── sg_features.py         # identical copy
-│   └── send_alert.py
+│   ├── run_sg.py              # live inference (laptop or Raspberry Pi 4B)
+│   ├── dashboard.py           # Streamlit live monitor
+│   └── sg_features.py         # identical copy of ml/sg_features.py
 ├── esp32/
-│   └── alert_beacon/alert_beacon.ino
-└── results/                   # confusion matrices, logs, power readings
+│   └── alert_beacon/
+└── results/                   # confusion matrices, test report, event logs
 ```
 
-## 7. Quick start (shortest path to a working demo)
+## 7. Running locally (Windows / macOS / Linux)
 
-1. Read `04_ROADMAP_HARDWARE_ELI5.md` and wire the microphone to the Pi (6 wires).
-2. Confirm the Pi hears you: `arecord` test (hardware roadmap, Phase 3).
-3. On the laptop: build the manifest, clean audio, extract features, train (software roadmap, Phases 1–6).
-4. Copy `sg.tflite`, `norm.npy`, `sg_features.py` to the Pi.
-5. Run `python run_sg.py` and play test sounds from a phone.
-6. Record the results in `results/` and fill in the tables in the PRD.
+### A. Environment setup (Python 3.11)
+
+**macOS / Linux:**
+```bash
+python3.11 -m venv .venv
+source .venv/bin/activate
+pip install --upgrade pip
+pip install -r requirements.lock.txt
+```
+
+**Windows (PowerShell):**
+```powershell
+py -3.11 -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.lock.txt
+```
+*(In Windows CMD, activate with `.venv\Scripts\activate.bat`.)*
+
+*(If `pip install -r requirements.lock.txt` fails on a platform-specific wheel between macOS and Windows, install the core dependencies directly instead:)*
+```bash
+pip install numpy pandas scipy soundfile librosa scikit-learn matplotlib tqdm requests tensorflow sounddevice streamlit
+```
+
+### B. Sync `data/` from Google Drive (no re-downloading needed)
+
+The `data/` directory is git-ignored. Download your `data/` folder from Google Drive and place it at the repository root (`silent_guardian/data/`), so `data/features.npz`, `data/manifest_clean.csv`, and `data/raw/` are available locally.
+
+### C. Train & export the model (`ml/train.py`)
+
+With `.venv` activated:
+- **If `data/features.npz` is already present (from Google Drive):**
+  ```bash
+  python ml/train.py
+  ```
+- **If you want to rebuild features from `data/raw/` first:**
+  ```bash
+  python ml/clean_audio.py
+  python ml/preprocess.py
+  python ml/train.py
+  ```
+Outputs are written to `artifacts/` (`sg.tflite`, `sg_quant.tflite`, `norm.npy`, `sg_keras.keras`) and `results/` (`test_report.txt`, `confusion_matrix.png`, `training_curves.png`).
+
+### D. Run live microphone inference (`pi/run_sg.py`)
+
+**macOS / Linux:**
+```bash
+PYTHONPATH=pi python pi/run_sg.py
+```
+
+**Windows (PowerShell):**
+```powershell
+$env:PYTHONPATH="pi"; python pi/run_sg.py
+```
+
+**Windows (CMD):**
+```cmd
+set PYTHONPATH=pi && python pi/run_sg.py
+```
+
+Optional flags: `--rate 48000` (if your mic requires 48 kHz), `--device <id>`, `--model artifacts/sg_quant.tflite`, `--cooldown 5.0`. Events are logged to `results/events.csv`.
+
+### E. Run the live dashboard (`pi/dashboard.py`)
+
+In a second terminal (with `.venv` activated):
+```bash
+streamlit run pi/dashboard.py
+```
+Open `http://localhost:8501` in your browser.
+
+### F. Deploy to Raspberry Pi 4B
+
+1. Follow `docs/04_ROADMAP_HARDWARE_ELI5.md` to wire the INMP441 I2S microphone and verify `arecord`.
+2. Copy `artifacts/sg.tflite`, `artifacts/norm.npy`, and `pi/` (`run_sg.py`, `dashboard.py`, `sg_features.py`) to the Pi (`scp`).
+3. On the Pi (see `docs/03_ROADMAP_SOFTWARE_AIML.md` Phases 9–11):
+   ```bash
+   python run_sg.py --model sg.tflite --norm norm.npy --log events.csv
+   streamlit run dashboard.py --server.address 0.0.0.0
+   ```
 
 ## 8. Licences and data
 
